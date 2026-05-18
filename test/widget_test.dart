@@ -1,30 +1,72 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 
-import 'package:segundo/main.dart';
+import 'package:segundo/main.dart'; 
+
+class MockPathProvider extends Fake with MockPlatformInterfaceMixin implements PathProviderPlatform {
+  String? _path;
+
+  @override
+  Future<String?> getApplicationDocumentsPath() async {
+    _path ??= Directory.systemTemp.createTempSync('teste_nitrite_doc').path;
+    return _path;
+  }
+
+  @override
+  Future<String?> getApplicationSupportPath() async => getApplicationDocumentsPath();
+  @override
+  Future<String?> getTemporaryPath() async => getApplicationDocumentsPath();
+}
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  setUpAll(() {
+    PathProviderPlatform.instance = MockPathProvider();
+  });
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+  testWidgets('Deve adicionar uma nova métrica na lista ao clicar no botão', (WidgetTester tester) async {
+    // CARREGA O APP
+    await tester.pumpWidget(const TelemetriaApp());
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+    // AGUARDA INICIAR O DB (I/O do Nitrite/Hive)
+    await tester.runAsync(() async {
+      int attempts = 0;
+      while (find.byType(CircularProgressIndicator).evaluate().isNotEmpty && attempts < 200) {
+        await Future.delayed(const Duration(milliseconds: 100));
+        await tester.pump();
+        attempts++;
+      }
+    });
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    if (find.byType(CircularProgressIndicator).evaluate().isEmpty) {
+      await tester.pumpAndSettle();
+    }
+
+    // VERIFICA SE O DB TA PRONTO E INICIADO
+    expect(find.byType(FloatingActionButton), findsOneWidget, reason: 'O banco de dados não inicializou a tempo.');
+    expect(find.byType(ListTile), findsNothing);
+
+    // CLICA NO BOTAO
+    await tester.tap(find.byType(FloatingActionButton));
+    
+    // ESPERA O DB
+    await tester.runAsync(() async {
+      int attempts = 0;
+      while (find.byType(ListTile).evaluate().isEmpty && attempts < 100) {
+        await Future.delayed(const Duration(milliseconds: 100));
+        await tester.pump();
+        attempts++;
+      }
+    });
+    
+    await tester.pumpAndSettle();
+
+    // VALIDA OS DADOS FINAIS
+    expect(find.byType(ListTile), findsOneWidget);
+    expect(find.textContaining('Servidor: arch-prod-1'), findsOneWidget);
+    expect(find.textContaining('CPU:'), findsOneWidget);
+    expect(find.textContaining('RAM:'), findsOneWidget);
   });
 }
